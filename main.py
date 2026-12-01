@@ -9,9 +9,10 @@ Design (all decisions on closes, fills happen at the next bar's open):
 - While holding, guard every bar with a 2% stop from the entry close
   and a 3% trailing stop from the peak close, and exit on a block
   close where the fast EMA crosses back below the slow EMA.
-- If nothing has traded by the last hour of the window, place one
-  small buy so the entry still meets the race's minimum-trade bar;
-  the replay flattens it at the end.
+- If no buy has filled by the last hour of the window, keep placing
+  one small buy on every bar until one fills, so the entry still
+  meets the race's minimum-trade bar even if an order is rejected;
+  the replay flattens the position at the end.
 Deterministic: floats only via + - * / on the closes, no clock, no
 randomness, no environment access.
 """
@@ -42,7 +43,8 @@ class TrendBot:
         self.slow = None
         self.entry_close = 0.0
         self.peak_close = 0.0
-        self.trades = 0
+        self.buy_filled = False
+        self.was_holding = False
 
     def _ema(self, value, close, span):
         if value is None:
@@ -51,6 +53,13 @@ class TrendBot:
 
     def update(self, seq, close, holding):
         self.bars_seen += 1
+        if holding and not self.was_holding:
+            self.buy_filled = True
+        self.was_holding = holding
+        if not holding and seq >= FALLBACK_SEQ and not self.buy_filled:
+            self.entry_close = close
+            self.peak_close = close
+            return ("buy", FALLBACK_FRACTION)
         if holding:
             if close > self.peak_close:
                 self.peak_close = close
@@ -70,13 +79,7 @@ class TrendBot:
         if blocks > SLOW_SPAN and self.fast > self.slow and close > self.slow:
             self.entry_close = close
             self.peak_close = close
-            self.trades += 1
             return ("buy", INVEST_FRACTION)
-        if seq >= FALLBACK_SEQ and self.trades == 0:
-            self.entry_close = close
-            self.peak_close = close
-            self.trades += 1
-            return ("buy", FALLBACK_FRACTION)
         return None
 
 
